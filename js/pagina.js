@@ -21,13 +21,13 @@ const PAL = Object.fromEntries(Object.entries({
 let pal = 'sala';
 
 /* ---------- la película ---------- */
-const CUADROS = 49, FPS = 24, FIN = 143 / FPS;
+const CUADROS = 97, FIN = 286 / 48;
 let blob, cuadros;
 const pedirVideo = () => blob ||= fetch('cine/gota.mp4').then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => URL.createObjectURL(b));
 function pedirCuadros() {
   if (cuadros) return cuadros;
   cuadros = { im: [], av: new Set() };
-  const orden = []; for (const p of [16, 8, 4, 2, 1]) for (let i = 0; i < CUADROS; i += p) if (!orden.includes(i)) orden.push(i);
+  const orden = []; for (const p of [32, 16, 8, 4, 2, 1]) for (let i = 0; i < CUADROS; i += p) if (!orden.includes(i)) orden.push(i);
   let k = 0;
   const sig = () => { if (k >= orden.length) return; const i = orden[k++], im = new Image(); im.src = `cine/v/${String(i).padStart(2, '0')}.webp`;
     im.decode().then(() => { cuadros.im[i] = im; cuadros.av.forEach(f => f()); }).catch(() => {}).finally(sig); };
@@ -35,7 +35,7 @@ function pedirCuadros() {
   return cuadros;
 }
 class Film {
-  constructor(sec, mapa) { this.sec = sec; this.mapa = mapa; this.caja = $('.film', sec); this.t = this.meta = mapa(0); this.p = 0; this.modo = ''; }
+  constructor(sec, mapa) { this.sec = sec; this.mapa = mapa; this.caja = $('.film', sec); this.t = this.meta = mapa(0); this.v = 0; this.p = 0; this.modo = ''; }
   preparar() {
     const m = vert.matches ? 'c' : 'v'; if (this.modo === m) return; this.modo = m;
     this.caja.classList.remove('lista'); this.el?.remove(); this.ultimo = -1;
@@ -50,19 +50,23 @@ class Film {
   paso(dt) {
     const r = this.sec.getBoundingClientRect(); this.ve = r.bottom > 0 && r.top < vh; if (r.bottom < -vh * .5 || r.top > vh * 1.5) return;
     this.p = lim(-r.top / Math.max(1, r.height - vh)); this.meta = this.mapa(this.p);
-    this.t += (this.meta - this.t) * (1 - Math.exp(-dt * 9)); if (Math.abs(this.meta - this.t) < .002) this.t = this.meta;
+    /* resorte sin rebote: arranca y frena suave, como algo espeso */
+    if (Math.abs(this.meta - this.t) > 2.5) { this.t = this.meta; this.v = 0; }
+    for (let q = Math.ceil(dt / .008), h = dt / q; q > 0; q--) { this.v += (81 * (this.meta - this.t) - 18 * this.v) * h; this.t += this.v * h; }
+    if (Math.abs(this.meta - this.t) < .0008 && Math.abs(this.v) < .004) { this.t = this.meta; this.v = 0; }
     this.pintar();
   }
   pintar() {
     if (this.modo === 'v') {
       const v = this.el; if (v.readyState < 1 || v.seeking) return;
-      const t = lim(this.t, .001, FIN - .01); if (Math.abs(v.currentTime - t) > .012) v.currentTime = t; else if (v.readyState > 1) this.caja.classList.add('lista');
+      const t = lim(this.t, .001, FIN - .01); if (Math.abs(v.currentTime - t) > .009) v.currentTime = t; else if (v.readyState > 1) this.caja.classList.add('lista');
     } else {
-      const x = lim(this.t / FIN) * (CUADROS - 1), im = cuadros.im; let i = Math.round(x);
-      for (let d = 0; d < CUADROS; d++) { if (im[i - d]) { i -= d; break; } if (im[i + d]) { i += d; break; } }
-      if (!im[i] || i === this.ultimo) return; this.ultimo = i;
-      const c = this.el, q = im[i], s = Math.max(c.width / q.width, c.height / q.height);
-      this.cx.drawImage(q, (c.width - q.width * s) / 2, (c.height - q.height * s) / 2, q.width * s, q.height * s); this.caja.classList.add('lista');
+      /* cada cuadro se funde con el siguiente: no hay saltos aunque se baje muy lento */
+      const x = lim(this.t / FIN) * (CUADROS - 1), im = cuadros.im; let i = Math.floor(x), f = x - i;
+      if (!im[i] || (f > .02 && !im[i + 1])) { f = 0; i = Math.round(x); for (let d = 0; d < CUADROS; d++) { if (im[i - d]) { i -= d; break; } if (im[i + d]) { i += d; break; } } }
+      const id = i + Math.round(f * 24) / 24; if (!im[i] || id === this.ultimo) return; this.ultimo = id;
+      const c = this.el, q = im[i], s = Math.max(c.width / q.width, c.height / q.height), D = [(c.width - q.width * s) / 2, (c.height - q.height * s) / 2, q.width * s, q.height * s];
+      this.cx.globalAlpha = 1; this.cx.drawImage(q, ...D); if (f > .02) { this.cx.globalAlpha = f; this.cx.drawImage(im[i + 1], ...D); } this.caja.classList.add('lista');
     }
   }
 }
@@ -88,57 +92,73 @@ function frases(p) {
   hero.caja.style.opacity = 1 - suave(.88, 1, p);
 }
 function vuelaLogo() {
-  if (!vuelo) return; const k = MOV && !agAbierta ? suave(0, vh * .62, scrollY) : 1, y = Math.min(scrollY, vh * .2) * (1 - k);
+  if (!vuelo) return; const k = MOV && !agAbierta && !guiaAb ? suave(0, vh * .62, scrollY) : 1, y = Math.min(scrollY, vh * .2) * (1 - k);
   logo.style.transform = k === 1 ? 'none' : `translate3d(${vuelo.x * (1 - k)}px,${vuelo.y * (1 - k) - y * .3}px,0) scale(${mezcla(vuelo.s, 1, k)})`;
 }
 
 /* ---------- letras ---------- */
 $$('.acto h2,.acto h3').forEach(h => { let i = 0; const t = h.textContent; h.setAttribute('aria-label', t); h.innerHTML = t.split(' ').map(w => `<span class="nb" aria-hidden="true">${[...w].map(c => `<span class="l1" style="--i:${i++}">${c}</span>`).join('')}</span>`).join(' '); h.setAttribute('role', 'heading'); h.setAttribute('aria-level', h.tagName[1]); });
 
-/* ---------- la gota que se abre: servicios, días y agenda comparten el mismo líquido ---------- */
-const est = { cx: 0, cy: 0, rx: 0, ry: 0, dx: 0, dy: 0, dr: 0, tear: 0, ix: 0, iy: 0, g: 0, vis: 0, a: null, b: null, fa: .5, fb: .5, c: PAL.sala.c.map(x => [...x]), sala_: 1, t: 0, y: 0, grosor: 1, sala: null };
+/* ---------- el espejo de tocador: cuelga de un hilo de oro y gira para mostrar la foto siguiente ---------- */
+const est = { cx: 0, cy: 0, rx: 0, ry: 0, ang: 0, rol: 0, largo: 900, vis: 0, a: null, b: null, c: PAL.sala.c.map(x => [...x]), sala_: 1, t: 0, y: 0, grosor: 1, sala: null };
+let vRol = 0, giroAntes = 0, ojoX = 0, ojo = 0;
+if (matchMedia('(hover:hover)').matches) addEventListener('pointermove', e => { ojoX = e.clientX / innerWidth - .5; }, { passive: true });
 const fotos = new Map();
 function foto(n) { if (!n) return null; let i = fotos.get(n); if (!i) { i = new Image(); i.decoding = 'async'; i.src = `imagenes/${n}.webp`; fotos.set(n, i); i.decode?.().then(() => { sucio = true; }).catch(() => {}); } return i; }
-const tam = () => vw < 700 ? '-560' : '-1100';
-const nomFoto = k => k === 'pestanas' ? 'e-pestanas-572' : 'e-' + k + tam();
-function lugarGota() { return vert.matches ? { cx: vw * .5, cy: vh * (vw > 600 ? .33 : .355), rx: Math.min(vw * .43, vh * .27), ry: Math.min(vw * .5, vh * (vw > 600 ? .215 : .25)) } : { cx: vw * .735, cy: vh * .5, rx: Math.min(vw * .225, vh * .47), ry: Math.min(vh * .41, vw * .27) }; }
-/* k: escena actual, u: avance 0..1 hacia la siguiente, T: imágenes, abre: tamaño general */
-function gota(T, k, u, abre, off, G, desde0) {
-  const cae = lim(u / .4), ab = lim((u - .36) / .64), s = desde0 && k === 0 ? suave(0, 1, ab) * (1 + .12 * Math.sin(ab * Math.PI)) : 1;
-  est.vis = 1; est.cx = G.cx; est.cy = G.cy + off; est.rx = G.rx * s * abre; est.ry = G.ry * s * abre;
-  est.ix = G.cx + G.rx * .12; est.iy = est.cy - G.ry * .3; est.a = T[k]; est.b = T[k + 1] || T[k];
-  if (desde0 && k === 0) { est.a = est.b = T[1]; est.g = 1; const R = Math.min(G.rx, G.ry) * .3; est.dx = G.cx; est.dy = est.cy + Math.sin(est.t * .9) * 8; est.dr = R * (1 - suave(.1, .8, ab)) * abre; est.tear = .9 * (1 - ab); return; }
-  est.g = u > .36 ? Math.max(.001, ab * ab * (3 - 2 * ab)) : 0; est.dx = est.ix; est.dy = mezcla(-90, est.iy, cae * cae); est.dr = u > 0 && u < .62 ? 30 * est.grosor * (1 - suave(.38, .62, u)) * (vert.matches ? .85 : 1.15) : 0; est.tear = 1.1 * (1 - cae * .7);
+const tam = () => vw < 700 ? '-480' : '-960', FT = { unas: 't-flores', tradicional: 't-vino', cambios: 't-plata' };
+const nomFoto = k => k === 'pestanas' ? 'e-pestanas' + (vw < 700 ? '-480' : '-812') : (FT[k] || 'e-' + k) + tam();
+function lugarEspejo() { const v = vert.matches, ry = v ? Math.min(vw * .52, vh * (vh < 700 ? .185 : .2)) : Math.min(vh * .36, vw * .235); return { cx: vw * (v ? .5 : .685), cy: v ? Math.max(78 + ry, vh * .3) : vh * .515, ry, rx: ry * .75 }; }
+/* T: fotos, k: la actual, u: avance 0..1 hacia la siguiente, sube: 1 = recogido arriba, fuera de la pantalla */
+function espejo(T, k, u, sube, off, G, dt) {
+  const s = sube * sube * (3 - 2 * sube), giro = k + u;
+  vRol += ((-est.rol * 26 - vRol * 2.6) + (giro - giroAntes) / Math.max(dt, .008) * .05) * dt; est.rol = lim(est.rol + vRol * dt, -.06, .06); giroAntes = giro;
+  est.vis = s < .995 ? 1 : 0; est.cx = G.cx; est.cy = G.cy + off - s * (G.cy + G.ry * 1.3); est.rx = G.rx; est.ry = G.ry; est.largo = vh * 1.5;
+  est.ang = u * Math.PI - s * Math.PI * 1.5 + Math.sin(est.t * .6) * .022 + ojo * .16; est.a = T[k]; est.b = T[k + 1] || T[k];
 }
 const serv = $('.servicios'), actos = $$('.acto'), KS = actos.slice(1).map(a => a.dataset.k); let aAct = -1;
-function pasoServicios() {
+function pasoServicios(dt) {
   const r = serv.getBoundingClientRect(); if (r.top > vh || r.bottom < 0) return false;
   const N = actos.length, x = lim(-r.top / (r.height - vh)) * (N - .35), k = Math.min(N - 1, Math.floor(x)), u = k === N - 1 ? 0 : suave(.42, 1, x - k), fin = suave(N - .72, N - .35, x);
   const act = r.top > vh * .5 ? -1 : fin > .5 ? N : u > .5 ? k + 1 : k;
   if (act !== aAct) { aAct = act; actos.forEach((a, i) => { a.classList.toggle('act', i === act); a.classList.toggle('pas', i < act); }); }
-  gota([null, ...KS.map(n => foto(nomFoto(n)))], k, u, suave(vh * .9, 0, r.top) * (1 - fin), Math.max(0, r.top) * .4 + Math.min(0, r.bottom - vh), lugarGota(), true);
+  const F = KS.map(n => foto(nomFoto(n))), e = Math.max(0, k - 1);
+  espejo(F, e, k ? u : 0, Math.max(k ? 0 : 1 - u, fin), Math.min(0, r.bottom - vh), lugarEspejo(), dt);
   pal = act <= 0 ? 'titulo' : act >= N ? 'dias' : KS[act - 1]; return true;
 }
 const dias = $('.dias'), dia = $$('.dia'), rue = $$('[data-r]'), vids = dia.map(d => $('video', d)); let dAct = -1;
 const jugar = (v, si) => { if (si) { if (!v.src) v.src = v.dataset.src; if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause(); };
-function pasoDias() {
+function pasoDias(dt) {
   const r = dias.getBoundingClientRect(), ve = r.top < vh * .7 && r.bottom > 0;
   if (!ve) { if (dAct !== -1) { dAct = -1; vids.forEach(v => jugar(v, false)); dia.forEach(d => d.classList.remove('act')); rue.forEach(s => { s.style.transform = ''; }); } return false; }
   const x = lim(-r.top / (r.height - vh)) * 2.75, k = Math.min(2, Math.floor(x)), u = k === 2 ? 0 : suave(.42, 1, x - k), a = u > .5 ? k + 1 : k;
   if (a !== dAct) { dAct = a; dia.forEach((d, i) => d.classList.toggle('act', i === a)); rue.forEach(s => { s.style.transform = `translateY(${-s.dataset.r.split(',')[a]}em)`; }); }
   vids.forEach((v, i) => jugar(v, i === k || (i === k + 1 && x - k > .3)));
-  const G = lugarGota(); if (vert.matches) { G.cy = vh * .42; G.rx = Math.min(vw * .37, vh * .21); G.ry = vh * .185; } else { G.cx = vw * .53; G.rx = Math.min(vw * .165, vh * .36); }
-  gota(vids.map(v => v.readyState > 1 ? v : foto(v.poster.match(/dia-\d+/)[0])), k, u, suave(vh * .7, 0, r.top) * suave(0, vh * .7, r.bottom), Math.max(0, r.top) * .5 + Math.min(0, r.bottom - vh), G);
+  const G = lugarEspejo(); if (vert.matches) { G.cx = vw * .7; G.ry = Math.min(vh * .17, vw * .37); G.cy = vh * .425; } else { G.cx = vw * .56; G.ry = Math.min(vh * .37, vw * .22); } G.rx = G.ry * .75;
+  espejo(vids.map(v => v.readyState > 1 ? v : foto(v.poster.match(/dia-\d+/)[0])), k, u, Math.max(suave(0, vh * .7, r.top), 1 - suave(vh * .15, vh, r.bottom)), 0, G, dt);
   pal = a === 2 ? 'dias42' : 'dias'; return true;
 }
 
-/* ---------- río de trabajos ---------- */
-const trab = $('.trab'), piezas = $$('.pieza'), fotosP = piezas.map(p => $('.foto', p));
-function pasoTrabajos() {
-  const r = trab.getBoundingClientRect(); if (r.top > vh * .5 || r.bottom < vh * .4) return false;
-  let mejor = 1e9, m = null; piezas.forEach((p, i) => { const b = p.getBoundingClientRect(), q = (b.top + b.height * .45 - vh * .5) / vh; if (Math.abs(q) < mejor) { mejor = Math.abs(q); m = p; } if (Math.abs(q) < 1.2) fotosP[i].style.transform = `translate3d(${(i % 2 ? 1 : -1) * q * 2.2}vw,${q * -5}vh,0) rotate(${q * (i % 2 ? 2.4 : -2.4)}deg)`; });
-  pal = r.top > 0 && mejor > .9 ? 'flores' : m.dataset.k; return true;
+/* ---------- trabajos: la carta de colores. Las fotos giran completas y sin taparse; las uñas de muestra escogen ---------- */
+const trab = $('.trab'), piezas = $$('.pieza'), fotosP = piezas.map(p => $('.foto', p)), unas = $$('.muestras button'), NP = piezas.length; let pAct = -1, giroP = 0, vP = 0;
+const altoP = i => { const r = trab.getBoundingClientRect(); return r.top + scrollY + (r.height - vh) * (i + .28) / (NP - .3); };
+function irPieza(i) { scrollTo({ top: altoP(lim(i, 0, NP - 1)), behavior: 'instant' }); }
+function pasoTrabajos(dt) {
+  const r = trab.getBoundingClientRect(); if (r.top > vh || r.bottom < 0) { if (pAct >= 0 && r.top > vh) { giroP = 0; vP = 0; } return false; }
+  const x = lim(-r.top / (r.height - vh)) * (NP - .3), k = Math.min(NP - 1, Math.floor(x)), meta = k === NP - 1 ? k : k + suave(.5, 1, x - k), a = Math.round(meta);
+  for (let q = Math.ceil(dt / .008), h = dt / q; q > 0; q--) { vP += (64 * (meta - giroP) - 16 * vP) * h; giroP += vP * h; }
+  if (a !== pAct) { pAct = a; piezas.forEach((p, i) => { p.classList.toggle('act', i === a); }); unas.forEach((b, i) => { if (i === a) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }); }
+  const v = vert.matches, w = fotosP[0].offsetWidth, R = v ? vw * 2.5 : vh * 1.75, paso = v ? w * .87 + vw * .08 : w * .98;
+  fotosP.forEach((f, i) => {
+    const d = i - giroP, l = Math.abs(d); if (l > 2.6) { f.style.visibility = 'hidden'; return; }
+    const g = d * paso / R, c = 1 - lim(l) * (v ? .3 : .34); f.style.visibility = 'visible'; f.style.zIndex = 20 - Math.round(l * 4);
+    f.style.transform = `translate3d(${Math.sin(g) * R}px,${(1 - Math.cos(g)) * R}px,0) rotate(${g}rad) scale(${c})`; f.style.opacity = v ? 1 - lim(l - 1.2) : d < 0 ? 1 - lim((l - 1) * 1.7) : 1 - lim(l - 1.5);
+  });
+  if (r.top < vh * .5 && r.bottom > vh * .4) pal = piezas[a].dataset.k; return true;
 }
+unas.forEach((b, i) => b.addEventListener('click', () => irPieza(i)));
+fotosP.forEach((f, i) => f.addEventListener('click', () => { if (MOV && i !== pAct) irPieza(i); }));
+{ let x0 = null, y0 = 0; const c = $('.fija', trab); c.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; }); c.addEventListener('dragstart', e => e.preventDefault());
+  addEventListener('pointerup', e => { if (x0 === null) return; const d = e.clientX - x0, q = e.clientY - y0; x0 = null; if (MOV && Math.abs(d) > 40 && Math.abs(d) > Math.abs(q) * 1.4) irPieza(pAct + (d < 0 ? 1 : -1)); }); addEventListener('pointercancel', () => { x0 = null; }); }
 
 /* ---------- Salomé ---------- */
 const salo = $('.salo'), nom = $('.nombre'), ret = $('.retrato');
@@ -147,7 +167,7 @@ function nombre() { const q = ret.getBoundingClientRect().top / vh; nom.style.tr
 
 /* ---------- la agenda ---------- */
 const lugar = $('.lugar'), ag = $('.agenda'), form = $('form', ag), pasos = $$('.paso', ag), seguir = $('#seguir'), atras = $('.atras'), barra = $('.avance i'), cal = $('.cal'), cajaD = $('.diseno'), msj = $('.mensaje');
-let paso = 0, diseno = null, volverA = null, uAg = 1, fotoAg = 'e-unas', fotoAnt = 'e-unas';
+let paso = 0, diseno = null, volverA = null, uAg = 1, fotoAg = 'e-unas', fotoAnt = 'e-unas', giroAg = 0;
 { const hoy = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' })), f = (d, o) => d.toLocaleDateString('es-CO', o).replace('.', '');
   cal.innerHTML = Array.from({ length: 14 }, (_, i) => { const d = new Date(hoy); d.setDate(hoy.getDate() + i + 1); const v = f(d, { weekday: 'long', day: 'numeric', month: 'long' }).replace(',', ''); return `<label class="op"><input type="radio" name="d" value="el ${v}" aria-label="${v}"><span><small>${f(d, { weekday: 'short' })}</small>${d.getDate()}</span></label>`; }).join(''); }
 const datos = () => { const F = new FormData(form); return { s: F.getAll('s'), d: F.get('d'), j: F.get('j'), b: (F.get('b') || '').trim(), n: (F.get('n') || '').trim() }; };
@@ -158,15 +178,15 @@ function mensaje() {
   return `Hola, Salomé.${n ? ` Soy ${n}.` : ''} Quiero agendar ${lista(s) || 'una cita'}${nomD && hayUnas(s) ? `, con el diseño “${nomD}”` : ''}${d ? ` para ${d}` : ''}${j ? ` ${j}` : ''}${b ? `, en ${b}` : ''}. ¿Tienes espacio?`;
 }
 function fotoDe(v) { return { 'uñas': 'e-unas', 'uñas tradicionales': 'e-tradicional', 'retoque de uñas': 'e-cambios', 'pestañas': 'e-pestanas', cejas: 'e-pestanas', maquillaje: 'e-maquillaje', peinado: 'e-maquillaje' }[v]; }
-function cambiaFoto(n) { if (!n || n === fotoAg) return; fotoAnt = fotoAg; fotoAg = n; uAg = 0; mover(); }
-const nomAg = n => n.startsWith('t-') ? n + (vw < 700 ? '-420' : '-900') : nomFoto(n.slice(2));
+function cambiaFoto(n) { if (!n || n === fotoAg) return; fotoAnt = fotoAg; fotoAg = n; uAg = 0; giroAg++; mover(); }
+const nomAg = n => n.startsWith('t-') ? n + tam() : nomFoto(n.slice(2));
 function refresca() {
   const { s, d } = datos(), falta = paso === 0 ? !s.length : paso === 1 ? !d : false;
   seguir.classList.toggle('falta', falta); seguir.setAttribute('aria-disabled', falta);
   seguir.textContent = paso === 2 ? 'Enviar por WhatsApp' : paso === 3 ? 'Volver a la página' : 'Seguir';
   seguir.href = 'https://wa.me/573166265773?text=' + encodeURIComponent(mensaje()); if (paso === 2) { seguir.target = '_blank'; seguir.rel = 'noopener'; } else seguir.removeAttribute('target');
   msj.textContent = paso === 2 ? 'Le llega así: ' + mensaje() : ''; atras.classList.toggle('si', paso > 0 && paso < 3); barra.style.transform = `translateX(${-[67, 34, 8, 0][paso]}%)`;
-  const D = diseno && hayUnas(s); cajaD.hidden = !D; if (D) { $('span', cajaD).textContent = $(`.pieza[data-k="${diseno}"] h3`).textContent; $('img', cajaD).src = `imagenes/t-${diseno}-420.webp`; }
+  const D = diseno && hayUnas(s); cajaD.hidden = !D; if (D) { $('span', cajaD).textContent = $(`.pieza[data-k="${diseno}"] h3`).textContent; $('img', cajaD).src = `imagenes/una-${diseno}.webp`; }
 }
 function irPaso(n) { const at = n < paso; paso = n; pasos.forEach((p, i) => { p.classList.toggle('act', i === n); p.classList.toggle('atras-a', at); }); if (n === 3) $('#retoque').hidden = !hayUnas(datos().s); refresca(); if (agAbierta) ag.scrollTop = 0; (n === 2 && matchMedia('(hover:hover)').matches ? $('input', pasos[n]) : pasos[n]).focus({ preventScroll: true }); }
 seguir.addEventListener('click', e => {
@@ -205,10 +225,13 @@ $('#retoque').addEventListener('click', e => {
 });
 function pasoAgenda(dt) {
   const r = lugar.getBoundingClientRect(), ve = agAbierta || (r.top < vh * .55 && r.bottom > vh * .45), asoma = agAbierta || (r.top < vh && r.bottom > 0); if (!asoma) return false;
-  if (uAg < 1) uAg = Math.min(1, uAg + dt / 1.5);
-  const G = lugarGota(); if (vert.matches) { G.cx = vw * .79; G.cy = vh * .775; G.rx = vw * .15; G.ry = vw * .165; } else { G.cx = vw * .8; G.rx = Math.min(vw * .165, vh * .36); G.ry = Math.min(vh * .36, vw * .22); }
-  const abre = vert.matches && vh < 770 ? 0 : agAbierta ? 1 : suave(vh * .8, vh * .1, r.top) * suave(vh * .1, vh * .8, r.bottom), off = agAbierta ? 0 : r.top;
-  gota([foto(nomAg(fotoAnt)), foto(nomAg(fotoAg))], uAg < 1 ? 0 : 1, uAg < 1 ? uAg : 0, abre, off, G); if (ve) pal = 'agenda'; return true;
+  if (uAg < 1) uAg = Math.min(1, uAg + dt / 1.7);
+  /* en el celular cada opción ya trae su espejito; el grande es para pantallas anchas */
+  if (!vert.matches && vh > 520) {
+    const G = lugarEspejo(); G.cx = vw * .83; G.ry = Math.min(vh * .34, vw * .175); G.rx = G.ry * .75;
+    const u = uAg < 1 ? suave(0, 1, uAg) : 0; espejo([foto(nomAg(fotoAnt)), foto(nomAg(fotoAg))], uAg < 1 ? 0 : 1, u, agAbierta ? 0 : Math.max(suave(vh * .1, vh * .9, r.top), 1 - suave(vh * .1, vh * .9, r.bottom)), 0, G, dt);
+  }
+  if (ve) pal = 'agenda'; return true;
 }
 
 /* ---------- navegación ---------- */
@@ -224,6 +247,7 @@ abreG.hidden = false;
 /* qué está viendo: sirve para marcar el menú y para el mensaje de la burbuja */
 function viendo() {
   const m = innerHeight / 2, en = e => { const r = e.getBoundingClientRect(); return r.top <= m && r.bottom > m; };
+  if (MOV && en(trab)) return piezas[Math.max(0, pAct)];
   if (en(serv)) return MOV ? actos[lim(aAct, 0, actos.length - 1)] : actos.find(en) || actos[0];
   return piezas.find(en) || [dias, salo, cierre.sec].find(en) || null;
 }
@@ -250,26 +274,27 @@ function cierraGuia(deHist) {
 function llega(sel) {
   const e = $(sel), r = e.getBoundingClientRect(), i = actos.indexOf(e); let y = r.top + scrollY;
   if (MOV && i > 0) { const s = serv.getBoundingClientRect(); y = s.top + scrollY + (s.height - vh) * (i + .2) / (actos.length - .35); }
+  else if (MOV && e.matches('.pieza')) y = altoP(piezas.indexOf(e));
   else if (e.matches('.pieza')) y -= vw < 600 ? Math.max(0, (vh - r.height) / 2) : Math.min((vh - r.height) / 2, vh - r.height - 96);
   else if (i > 0) y -= 44;
   else if (e === cierre.sec) y += r.height - vh;
-  scrollTo({ top: y + 1, behavior: 'instant' }); const o = MOV && i > 0 ? serv : e; o.tabIndex = -1; o.focus({ preventScroll: true });
+  scrollTo({ top: y + 1, behavior: 'instant' }); const o = MOV && i > 0 ? serv : MOV && e.matches('.pieza') ? trab : e; o.tabIndex = -1; o.focus({ preventScroll: true });
 }
 guia.addEventListener('wheel', e => { if (guia.scrollHeight <= guia.clientHeight) e.preventDefault(); }, { passive: false });
 abreG.addEventListener('click', () => guiaAb ? cierraGuia() : abreGuia());
 irA.forEach(b => b.addEventListener('click', () => { destino = b.dataset.ir; cierraGuia(); }));
 const io = new IntersectionObserver(L => L.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -12% 0px' });
-$$('.ent,.pieza').forEach(e => io.observe(e));
+$$('.ent').forEach(e => io.observe(e));
 
 /* ---------- motor ---------- */
 let antes = 0, vivo = 0, sucio = true, lentos = 0, calidad = 1, vel = 0, yM = 0, n = 0;
 function cuadro(t) {
-  vivo = requestAnimationFrame(cuadro); const real = t - antes, dt = Math.min(.1, real / 1000 || .016); antes = t; n++;
+  vivo = requestAnimationFrame(cuadro); const real = t - antes, dt = lim(real / 1000 || .016, .001, .1); antes = t; n++;
   hero.paso(dt); cierre.paso(dt); const y = scrollY; vel += ((y - yM) / Math.max(dt, .008) - vel) * (1 - Math.exp(-dt * 5)); const quietoY = y === yM; yM = y;
   if (sucio) { frases(hero.p); vuelaLogo(); flotar(); }
   sucio = false;
-  est.t += dt * (1 + Math.min(3, Math.abs(vel) / 900)); est.y = y / vh * .42; est.vis = 0; pal = 'sala';
-  if (guiaAb) pal = 'agenda'; else if (agAbierta) pasoAgenda(dt); else { pasoServicios(); pasoDias(); pasoTrabajos(); pasoAgenda(dt); pasoSalome(); if (cierre.sec.getBoundingClientRect().top < vh * .4) pal = 'sala'; }
+  est.t += dt * (1 + Math.min(3, Math.abs(vel) / 900)); est.y = y / vh * .42; est.vis = 0; ojo += (ojoX - ojo) * (1 - Math.exp(-dt * 3)); pal = 'sala';
+  if (guiaAb) pal = 'agenda'; else if (agAbierta) pasoAgenda(dt); else { pasoServicios(dt); pasoDias(dt); pasoTrabajos(dt); pasoAgenda(dt); pasoSalome(); if (cierre.sec.getBoundingClientRect().top < vh * .4) pal = 'sala'; }
   const P = PAL[pal], q = 1 - Math.exp(-dt * 3.4); est.c.forEach((c, i) => c.forEach((_, j) => { c[j] += (P.c[i][j] - c[j]) * q; })); est.sala_ += (P.sala - est.sala_) * q; raiz.classList.toggle('claro', P.claro);
   const tapado = !agAbierta && !guiaAb && ((hero.ve && hero.p < .87 && y < hero.sec.offsetHeight - vh * 1.02) || (cierre.sec.getBoundingClientRect().top <= 0 && cierre.sec.getBoundingClientRect().bottom >= vh));
   if (gl && !tapado && !(vw < 700 && quietoY && n % 2)) { gl.pinta(est); if (real > 26 && real < 200) { if (++lentos > 45 && calidad > .45) { lentos = 0; calidad *= .75; medirGl(); } } else lentos = Math.max(0, lentos - 1); }
