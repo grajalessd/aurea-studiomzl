@@ -77,7 +77,9 @@ function crear(cv) {
   function sube(o, el) { g.bindTexture(g.TEXTURE_2D, o.x); g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, el); }
   function textura(el) {
     if (!el) return nada; let o = cache.get(el); if (!o) { o = { x: tx(), as: 1, ok: false, tm: -1 }; cache.set(el, o); }
-    if (el.tagName === 'VIDEO') { if (el.readyState > 1 && el.currentTime !== o.tm) { o.tm = el.currentTime; o.as = el.videoWidth / el.videoHeight; sube(o, el); o.ok = true; } }
+    if (el.tagName === 'VIDEO') { if (!o.oye && el.requestVideoFrameCallback) { o.oye = true; const f = () => { o.nuevo = true; el.requestVideoFrameCallback(f); }; f(); }
+      /* solo cuando el video trae un cuadro nuevo */
+      if (el.readyState > 1 && el.currentTime !== o.tm && (!o.oye || o.nuevo || Math.abs(el.currentTime - o.tm) > .12)) { o.nuevo = false; o.tm = el.currentTime; o.as = el.videoWidth / el.videoHeight; sube(o, el); o.ok = true; } }
     else if (!o.ok && el.complete && el.naturalWidth) { o.as = el.naturalWidth / el.naturalHeight; sube(o, el); o.ok = true; }
     return o;
   }
